@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WEME Zeitstrahl 2026</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons (für Browser) -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .hidden { display: none; }
+        .category-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+    </style>
+</head>
+<body class="bg-slate-50">
+    <div id="root"></div>
+
+    <!-- React & Babel via CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script type="text/babel" data-type="module">
+        // --- FIREBASE IMPORTS ---
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+        // --- WICHTIG: HIER DEINE ECHTEN FIREBASE DATEN VON DER KONSOLE KOPIEREN ---
+        const firebaseConfig = {
+            apiKey: "DEIN_API_KEY",
+            authDomain: "DEIN_PROJEKT.firebaseapp.com",
+            projectId: "DEIN_PROJEKT",
+            storageBucket: "DEIN_PROJEKT.appspot.com",
+            messagingSenderId: "...",
+            appId: "..."
+        };
+
+        const { useState, useEffect, useMemo } = React;
+
+        const App = () => {
+            const [user, setUser] = useState(null);
+            const [isAuthenticated, setIsAuthenticated] = useState(false);
+            const [passwordInput, setPasswordInput] = useState('');
+            const [loginError, setLoginError] = useState(false);
+            const [events, setEvents] = useState([]);
+            const [totalStaff, setTotalStaff] = useState({ rekrSdt: 0, uof: 0, hoehUof: 0, of: 0 });
+            const [viewMode, setViewMode] = useState('week');
+            const [currentDate, setCurrentDate] = useState(new Date(2026, 2, 20));
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [configError, setConfigError] = useState(false);
+            
+            const [formData, setFormData] = useState({
+                title: '', date: '2026-03-20', startTime: '08:00', endTime: '12:00', category: 'Allgemein',
+                staff: { rekrSdt: 0, uof: 0, hoehUof: 0, of: 0 }
+            });
+
+            // Firebase Initialisierung mit Error Handling
+            const [db, setDb] = useState(null);
+            const [auth, setAuth] = useState(null);
+            const appId = 'weme-planer-v1';
+
+            useEffect(() => {
+                if (firebaseConfig.apiKey === "HIER_EINTRAGEN") {
+                    setConfigError(true);
+                    return;
+                }
+                try {
+                    const app = initializeApp(firebaseConfig);
+                    const firebaseAuth = getAuth(app);
+                    const firestore = getFirestore(app);
+                    setAuth(firebaseAuth);
+                    setDb(firestore);
+
+                    const unsubscribe = onAuthStateChanged(firebaseAuth, (u) => {
+                        if (u) setUser(u);
+                        else signInAnonymously(firebaseAuth).catch(err => console.error("Anonyme Anmeldung fehlgeschlagen:", err));
+                    });
+                    return () => unsubscribe();
+                } catch (e) {
+                    console.error("Firebase Init Error:", e);
+                    setConfigError(true);
+                }
+            }, []);
+
+            // Data Sync Effect
+            useEffect(() => {
+                if (!user || !isAuthenticated || !db) return;
+
+                const eventsRef = collection(db, 'artifacts', appId, 'public', 'data', 'events');
+                const unsubEvents = onSnapshot(eventsRef, (snap) => {
+                    const list = [];
+                    snap.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
+                    setEvents(list);
+                }, (err) => console.error("Events Sync Error:", err));
+
+                const staffRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'totalStaff');
+                const unsubStaff = onSnapshot(staffRef, (snap) => {
+                    if (snap.exists()) setTotalStaff(snap.data());
+                }, (err) => console.error("Staff Sync Error:", err));
+
+                return () => { unsubEvents(); unsubStaff(); };
+            }, [user, isAuthenticated, db]);
+
+            const handleLogin = (e) => {
+                e.preventDefault();
+                if (passwordInput === 'WEME2026') setIsAuthenticated(true);
+                else setLoginError(true);
+            };
+
+            const saveEvent = async (e) => {
+                e.preventDefault();
+                if (!db) return;
+                const id = crypto.randomUUID();
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'events', id), formData);
+                setIsModalOpen(false);
+            };
+
+            if (configError) {
+                return (
+                    <div className="min-h-screen bg-red-50 flex items-center justify-center p-6 text-center">
+                        <div className="bg-white p-8 rounded-2xl shadow-xl max-w-lg border border-red-200">
+                            <h2 className="text-2xl font-bold text-red-600 mb-4">Konfigurationsfehler</h2>
+                            <p className="text-slate-600 mb-6">Der Firebase API-Key ist ungültig oder fehlt noch im Code.</p>
+                            <div className="text-left bg-slate-50 p-4 rounded-lg text-xs font-mono mb-6 overflow-x-auto">
+                                1. Gehe zur Firebase Console<br/>
+                                2. Projekteinstellungen -> Deine Apps<br/>
+                                3. Kopiere das 'firebaseConfig' Objekt<br/>
+                                4. Ersetze die Platzhalter im Code
+                            </div>
+                            <p className="text-xs text-slate-400">Suche im Code nach: <code>const firebaseConfig = &#123; ... &#125;</code></p>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (!isAuthenticated) {
+                return (
+                    <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+                        <div className="bg-white rounded-2xl p-8 max-w-md w-full text-center">
+                            <h1 className="text-2xl font-bold mb-6">WEME Login</h1>
+                            <form onSubmit={handleLogin} className="space-y-4">
+                                <input 
+                                    type="password" 
+                                    className="w-full border p-3 rounded-lg text-center"
+                                    placeholder="Passwort"
+                                    value={passwordInput}
+                                    onChange={e => setPasswordInput(e.target.value)}
+                                />
+                                {loginError && <p className="text-red-500 text-xs font-bold">Passwort falsch</p>}
+                                <button className="w-full bg-indigo-600 text-white py-3 rounded-lg font-bold">Anmelden</button>
+                            </form>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="p-6 max-w-7xl mx-auto">
+                    <header className="flex justify-between items-center mb-8">
+                        <div>
+                            <h1 className="text-2xl font-black text-indigo-900">WEME 2026</h1>
+                            <p className="text-xs text-slate-400 font-bold uppercase tracking-widest">Einsatzplanung Live</p>
+                        </div>
+                        <div className="flex gap-2">
+                            <button onClick={() => setIsModalOpen(true)} className="bg-indigo-600 text-white px-4 py-2 rounded-lg font-bold flex items-center gap-2">
+                                <span>+</span> Neu
+                            </button>
+                        </div>
+                    </header>
+
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+                        {Object.entries(totalStaff).map(([key, val]) => (
+                            <div key={key} className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                                <p className="text-[10px] font-bold text-slate-400 uppercase">{key}</p>
+                                <p className="text-xl font-black text-indigo-900">{val}</p>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="bg-white rounded-2xl shadow-xl border border-slate-200 p-6 min-h-[400px]">
+                        <div className="flex justify-between items-center mb-6">
+                            <h2 className="font-bold text-slate-700">{currentDate.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}</h2>
+                            <div className="flex gap-1 bg-slate-100 p-1 rounded-lg">
+                                {['week', 'month', 'list'].map(m => (
+                                    <button key={m} onClick={() => setViewMode(m)} className={`px-4 py-1.5 rounded-md text-[10px] font-bold uppercase ${viewMode === m ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500'}`}>{m}</button>
+                                ))}
+                            </div>
+                        </div>
+                        
+                        <div className="space-y-2">
+                            {events.map(ev => (
+                                <div key={ev.id} className="flex items-center justify-between p-3 border rounded-lg hover:bg-slate-50">
+                                    <div className="flex items-center gap-4">
+                                        <div className="text-center min-w-[60px]">
+                                            <p className="text-[10px] font-bold text-slate-400">{ev.date}</p>
+                                            <p className="text-xs font-black">{ev.startTime}</p>
+                                        </div>
+                                        <div className="h-8 w-1 bg-indigo-500 rounded-full"></div>
+                                        <div>
+                                            <p className="font-bold text-slate-800">{ev.title}</p>
+                                            <p className="text-[10px] text-slate-400 font-bold uppercase">{ev.category}</p>
+                                        </div>
+                                    </div>
+                                    <div className="flex gap-2">
+                                        {Object.entries(ev.staff || {}).map(([k,v]) => v > 0 && (
+                                            <span key={k} className="bg-slate-100 px-2 py-0.5 rounded text-[9px] font-bold">{k[0].toUpperCase()}:{v}</span>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {isModalOpen && (
+                        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                            <div className="bg-white rounded-2xl w-full max-w-md p-6">
+                                <h3 className="font-bold mb-4">Neuer Einsatz</h3>
+                                <form onSubmit={saveEvent} className="space-y-4">
+                                    <input className="w-full border p-2 rounded" placeholder="Titel" value={formData.title} onChange={e => setFormData({...formData, title: e.target.value})} required />
+                                    <input type="date" className="w-full border p-2 rounded" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} required />
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input type="time" className="border p-2 rounded" value={formData.startTime} onChange={e => setFormData({...formData, startTime: e.target.value})} />
+                                        <input type="time" className="border p-2 rounded" value={formData.endTime} onChange={e => setFormData({...formData, endTime: e.target.value})} />
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 bg-slate-100 py-2 rounded font-bold">Abbrechen</button>
+                                        <button className="flex-1 bg-indigo-600 text-white py-2 rounded font-bold">Speichern</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
